@@ -30,6 +30,8 @@ int main()
 #include "WindowUtils/imguiCustom.h"
 #include "imgui_internal.h"
 #include "WindowUtils/FormatNumber.h"
+#include "WindowUtils/InvestDashboard.h"
+#include "WindowUtils/DurationInput.h"
 
 static void HelpMarker(const char* desc)
 {
@@ -45,132 +47,8 @@ static void HelpMarker(const char* desc)
 
 namespace
 {
-    constexpr double SecondsPerMinute = 60.0;
-    constexpr double SecondsPerHour = 60.0 * SecondsPerMinute;
-    constexpr double SecondsPerDay = 24.0 * SecondsPerHour;
-    constexpr double SecondsPerWeek = 7.0 * SecondsPerDay;
-    constexpr double SecondsPerMonth = 30.0 * SecondsPerDay;
-    constexpr double SecondsPerYear = 365.0 * SecondsPerDay;
-    constexpr double MaxDurationSeconds =
-        static_cast<double>(std::numeric_limits<long long>::max() / 2) * SecondsPerYear;
-
-    struct DurationParts
-    {
-        double years;
-        double months;
-        double weeks;
-        double days;
-        double hours;
-        double minutes;
-        double seconds;
-    };
-
-    DurationParts SplitDuration(double totalSeconds)
-    {
-        long double remaining = std::clamp(
-            static_cast<long double>(totalSeconds),
-            0.0L,
-            static_cast<long double>(MaxDurationSeconds));
-
-        DurationParts parts{};
-        parts.years = static_cast<double>(std::floor(remaining / SecondsPerYear));
-        remaining = std::fmod(remaining, SecondsPerYear);
-        parts.months = static_cast<double>(std::floor(remaining / SecondsPerMonth));
-        remaining = std::fmod(remaining, SecondsPerMonth);
-        parts.weeks = static_cast<double>(std::floor(remaining / SecondsPerWeek));
-        remaining = std::fmod(remaining, SecondsPerWeek);
-        parts.days = static_cast<double>(std::floor(remaining / SecondsPerDay));
-        remaining = std::fmod(remaining, SecondsPerDay);
-        parts.hours = static_cast<double>(std::floor(remaining / SecondsPerHour));
-        remaining = std::fmod(remaining, SecondsPerHour);
-        parts.minutes = static_cast<double>(std::floor(remaining / SecondsPerMinute));
-        parts.seconds = static_cast<double>(std::fmod(remaining, SecondsPerMinute));
-        return parts;
-    }
-
-    double JoinDuration(const DurationParts& parts)
-    {
-        const long double totalSeconds =
-            static_cast<long double>(parts.years) * SecondsPerYear
-            + static_cast<long double>(parts.months) * SecondsPerMonth
-            + static_cast<long double>(parts.weeks) * SecondsPerWeek
-            + static_cast<long double>(parts.days) * SecondsPerDay
-            + static_cast<long double>(parts.hours) * SecondsPerHour
-            + static_cast<long double>(parts.minutes) * SecondsPerMinute
-            + parts.seconds;
-        return static_cast<double>(std::clamp(
-            totalSeconds, 0.0L, static_cast<long double>(MaxDurationSeconds)));
-    }
-
-    void DrawDurationInput(
-        const char* section,
-        double& totalSeconds,
-        double minimumSeconds,
-        bool unitsOnSameLine)
-    {
-        totalSeconds = std::max(totalSeconds, minimumSeconds);
-        DurationParts parts = SplitDuration(totalSeconds);
-        ImGui::PushID(section);
-
-        auto DrawField = [&](const char* label, double& value, double unitSeconds,
-                             double maxValue, const char* unitName)
-        {
-            ImGui::PushID(label);
-            ImGui::TextUnformatted(label);
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(130.0f);
-            ImGui::DragDouble("##value", &value, 1.0f, 0.0, maxValue, "%.2f");
-            ImGui::SameLine();
-            const double step = ImGui::GetIO().KeyCtrl ? 10.0 : 1.0;
-            if (ImGui::Button("-"))
-            {
-                totalSeconds = std::max(0.0, totalSeconds - step * unitSeconds);
-                parts = SplitDuration(totalSeconds);
-            }
-            ImGui::SameLine();
-            const std::string help =
-                std::string("Pas lent : +/- 1 ") + unitName
-                + " (" + FormatNumberToTextString(unitSeconds, 0) + " secondes). "
-                + "\nPas rapide : +/- 10 " + unitName
-                + " (" + FormatNumberToTextString(unitSeconds * 10.0, 0)
-                + " secondes) avec Ctrl + clic sur +/-.\n"
-                + "Glisser pour modifier la valeur (Maj/Alt pour ajuster la vitesse).";
-            if (ImGui::Button("+"))
-            {
-                totalSeconds = std::min(MaxDurationSeconds, totalSeconds + step * unitSeconds);
-                parts = SplitDuration(totalSeconds);
-            }
-            ImGui::SameLine();
-            HelpMarker(help.c_str());
-
-            ImGui::PopID();
-        };
-
-        auto DrawUnit = [&](const char* label, double& value, double unitSeconds,
-                            double maxValue, const char* unitName, bool first)
-        {
-            if (!first && unitsOnSameLine)
-                ImGui::SameLine();
-            DrawField(label, value, unitSeconds, maxValue, unitName);
-        };
-        DrawUnit("Années", parts.years, SecondsPerYear,
-                 MaxDurationSeconds / SecondsPerYear, "année(s)", true);
-        DrawUnit("Mois", parts.months, SecondsPerMonth, 12.0, "mois", false);
-        DrawUnit("Semaines", parts.weeks, SecondsPerWeek, 4.0, "semaine(s)", false);
-        DrawUnit("Jours", parts.days, SecondsPerDay, 7.0, "jour(s)", false);
-        DrawUnit("Heures", parts.hours, SecondsPerHour, 24.0, "heure(s)", false);
-        DrawUnit("Minutes", parts.minutes, SecondsPerMinute, 60.0, "minute(s)", false);
-        DrawUnit("Secondes", parts.seconds, 1.0, 60.0, "seconde(s)", false);
-
-        totalSeconds = std::max(minimumSeconds, JoinDuration(parts));
-        ImGui::PopID();
-
-        const std::string formatted = FormatDuration(TimeUnit::Seconde, totalSeconds);
-        ImGui::Text("Temps converti : %.2f secondes (%s)",
-                    totalSeconds, formatted.c_str());
-        ImGui::DragDouble("Modifier directement (secondes)", &totalSeconds,
-                          1.0f, minimumSeconds, MaxDurationSeconds, "%.2f s");
-    }
+    constexpr double SecondsPerMonth = DurationInput::SecondsPerMonth;
+    constexpr double SecondsPerYear = DurationInput::SecondsPerYear;
 
     std::string FormatDateTimeAfter(double durationSeconds)
     {
@@ -323,6 +201,8 @@ int main()
        //DrawRGBAnimatedBorder("testColor");
         ImGui::Begin("Fenêtre de simulation d'investissement");
         static bool unitsOnSameLine = false;
+        static bool showDashboard = false;
+        static InvestDashboard dashboard;
         ImGui::Checkbox("Afficher les temporalités sur une seule ligne", &unitsOnSameLine);
 
         /*float hue = fmodf(ImGui::GetTime() * 0.33f, 1.0f);
@@ -379,7 +259,8 @@ int main()
                     ImGui::BeginChild("##childGain",{0,0}, ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AutoResizeX);
 
                     ImGui::Text("Délai entre deux versements de revenus");
-                    DrawDurationInput("##eachMonthDD", EarnIntervalsSeconds[i], 1.0, unitsOnSameLine);
+                    DurationInput::Draw(
+                        "##eachMonthDD", EarnIntervalsSeconds[i], 1.0, unitsOnSameLine);
                     const std::string nextIncomeDate = FormatDateTimeAfter(EarnIntervalsSeconds[i]);
                     ImGui::Text("Prochain versement de revenus le %s", nextIncomeDate.c_str());
 
@@ -401,7 +282,8 @@ int main()
                     ImGui::BeginChild("##childAjout",{0,0}, ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AutoResizeX);
 
                     ImGui::Text("Ajouter %.2f€", AdditionIntervalsSeconds[i].second);
-                    DrawDurationInput("##monthMoreDD", AdditionIntervalsSeconds[i].first, 1.0, unitsOnSameLine);
+                    DurationInput::Draw(
+                        "##monthMoreDD", AdditionIntervalsSeconds[i].first, 1.0, unitsOnSameLine);
                     const std::string nextAdditionDate =
                         FormatDateTimeAfter(AdditionIntervalsSeconds[i].first);
                     ImGui::Text("Votre prochain ajout de %.2f€ sera effectué le %s",
@@ -421,12 +303,69 @@ int main()
             ImGui::SliderInt("##flatTaxe", &isFlatTaxe, 0, 1, FlatTaxeValue, ImGuiSliderFlags_NoInput);
 
             ImGui::Text("Durée de la simulation");
-            DrawDurationInput("##monthOfSimuDD", simulationDurationSeconds, 0.0, unitsOnSameLine);
+            DurationInput::Draw(
+                "##monthOfSimuDD", simulationDurationSeconds, 0.0, unitsOnSameLine);
             const std::string endTime = GetSimulationEndTime(simulationDurationSeconds);
             ImGui::Text("%s", endTime.c_str());
         }
 
         static std::string resultString;
+        static char simulationName[128]{};
+        ImGui::InputText("Nom de la simulation (facultatif)", simulationName, sizeof(simulationName));
+        if (ImGui::Button("Générer 3 simulations par défaut"))
+        {
+            try
+            {
+                Invest prudent{
+                    2500.0,
+                    3.5,
+                    true,
+                    {{DurationInput::SecondsPerMonth, 150.0}},
+                    {DurationInput::SecondsPerMonth},
+                    10.0 * DurationInput::SecondsPerYear
+                };
+                Invest dynamique{
+                    8000.0,
+                    8.5,
+                    false,
+                    {
+                        {DurationInput::SecondsPerMonth, 250.0},
+                        {DurationInput::SecondsPerYear, 1000.0}
+                    },
+                    {3.0 * DurationInput::SecondsPerMonth},
+                    15.0 * DurationInput::SecondsPerYear
+                };
+                Invest sansAjouts{
+                    25000.0,
+                    1.2,
+                    true,
+                    {},
+                    {DurationInput::SecondsPerMonth},
+                    20.0 * DurationInput::SecondsPerYear
+                };
+
+                dashboard.AddSimulation(prudent.Result(), "Épargne prudente");
+                dashboard.AddSimulation(dynamique.Result(), "Portefeuille dynamique");
+                dashboard.AddSimulation(sansAjouts.Result(), "Capital sans ajouts");
+                showDashboard = true;
+            }
+            catch (const std::invalid_argument& error)
+            {
+                resultString = "Simulations de démonstration impossibles : " + std::string(error.what());
+            }
+            catch (const std::length_error& error)
+            {
+                resultString = "Simulations de démonstration impossibles : " + std::string(error.what());
+            }
+            catch (const std::overflow_error& error)
+            {
+                resultString = "Simulations de démonstration impossibles : " + std::string(error.what());
+            }
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Ouvrir le dashboard"))
+            showDashboard = true;
+        ImGui::SameLine();
         if (ImGui::Button("Faire la simulation !"))
         {
             try
@@ -434,6 +373,9 @@ int main()
                 Invest inv {montant, taux, IsFlatTaxe, AdditionIntervalsSeconds,
                             EarnIntervalsSeconds, simulationDurationSeconds};
                 resultString = inv.Info();
+                dashboard.AddSimulation(inv.Result(), simulationName);
+                simulationName[0] = '\0';
+                showDashboard = true;
             }
             catch (const std::invalid_argument& error)
             {
@@ -449,9 +391,16 @@ int main()
             }
         }
         ImVec4 colortext {0.5,0.5,1,1};
-        ImGui::TextColored(colortext, resultString.c_str());
+        ImGui::TextColored(colortext, "%s", resultString.c_str());
+        if (ImGui::BeginPopupContextItem("##copy-result-popup"))
+        {
+            if (ImGui::MenuItem("Copier le texte du résultat"))
+                ImGui::SetClipboardText(resultString.c_str());
+            ImGui::EndPopup();
+        }
 
         ImGui::End();
+        dashboard.Draw(&showDashboard, unitsOnSameLine);
     };
     CreateWindow::Start(func);
     return 0;

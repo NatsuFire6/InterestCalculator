@@ -63,6 +63,30 @@ target_link_libraries(imgui PUBLIC
 )
 
 # =====================================================
+# ImPlot
+# =====================================================
+
+FetchContent_Declare(
+        implot
+        GIT_REPOSITORY https://github.com/epezent/implot.git
+        GIT_TAG v1.1
+        GIT_SHALLOW TRUE
+)
+
+FetchContent_MakeAvailable(implot)
+
+add_library(implot STATIC
+        ${implot_SOURCE_DIR}/implot.cpp
+        ${implot_SOURCE_DIR}/implot_items.cpp
+)
+
+target_include_directories(implot PUBLIC
+        ${implot_SOURCE_DIR}
+)
+
+target_link_libraries(implot PUBLIC imgui)
+
+# =====================================================
 # Application
 # =====================================================
 
@@ -72,7 +96,9 @@ add_executable(InterestCalculator
         Simulations/Pret.cpp
         Simulations/InvestAndPret.cpp
         WindowUtils/CreateWindow.cpp
+        WindowUtils/InvestDashboard.cpp
 )
 target_link_libraries(InterestCalculator PRIVATE
         imgui
+        implot
 )

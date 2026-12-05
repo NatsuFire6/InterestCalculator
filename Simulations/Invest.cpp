@@ -34,6 +34,7 @@ void Invest::Invesstissement(double simulationDurationSeconds)
 {
     constexpr long double SecondsPerYear = 365.0L * 24.0L * 60.0L * 60.0L;
     constexpr long double MaxScheduledEvents = 5'000'000.0L;
+    constexpr std::size_t MaxChartPoints = 10'000;
 
     if (!std::isfinite(Montant) || Montant < 0.0)
         throw std::invalid_argument("Le montant initial doit être positif et fini.");
@@ -55,6 +56,7 @@ void Invest::Invesstissement(double simulationDurationSeconds)
     }
 
     const long double simulationDuration = simulationDurationSeconds;
+    const long double maxDouble = std::numeric_limits<double>::max();
     const long double timeTolerance =
         8.0L * std::numeric_limits<double>::epsilon()
         * std::max(1.0L, simulationDuration);
@@ -71,6 +73,14 @@ void Invest::Invesstissement(double simulationDurationSeconds)
     }
     if (scheduledEventCount > MaxScheduledEvents)
         throw std::length_error("La simulation contient trop d'événements à calculer.");
+
+    SimulationResult = {};
+    SimulationResult.initialCapital = Montant;
+    SimulationResult.annualRatePercent = Taux;
+    SimulationResult.durationSeconds = simulationDurationSeconds;
+    SimulationResult.flatTax = FlatTaxe;
+    SimulationResult.incomeIntervalsSeconds = EarnIntervalsSeconds;
+    SimulationResult.additionIntervalsSeconds = AdditionIntervalsSeconds;
 
     std::vector<long double> nextEarnTimes;
     if (Taux > 0.0)
@@ -96,10 +106,54 @@ void Invest::Invesstissement(double simulationDurationSeconds)
     long double allCapital = Montant;
     long double gains = 0.0L;
     long double personalInvest = allCapital;
-    long double bestIncome = 0.0L;
-    long double lastIncome = 0.0L;
-    const long double annualRate = static_cast<long double>(Taux) / 100.0L;
+    long double capitalWithoutAdditionalContributions = Montant;
+    long double gainsWithoutAdditionalContributions = 0.0L;
     const long double infinity = std::numeric_limits<long double>::infinity();
+    long double bestIncome = 0.0L;
+    long double bestIncomeWithoutAdditionalContributions = 0.0L;
+    long double lastIncome = 0.0L;
+    long double lastIncomeWithoutAdditionalContributions = 0.0L;
+    long double minimumIncome = infinity;
+    long double minimumIncomeWithoutAdditionalContributions = infinity;
+    long double meanIncome = 0.0L;
+    long double meanIncomeWithoutAdditionalContributions = 0.0L;
+    long double incomeM2 = 0.0L;
+    long double incomeM2WithoutAdditionalContributions = 0.0L;
+    long double maximumContribution = 0.0L;
+    std::size_t incomePaymentCount = 0;
+    std::size_t contributionPaymentCount = 0;
+    std::size_t processedEvents = 0;
+    const long double annualRate = static_cast<long double>(Taux) / 100.0L;
+    const std::size_t sampleInterval = std::max<std::size_t>(
+        1, static_cast<std::size_t>(std::ceil(
+            scheduledEventCount / static_cast<long double>(MaxChartPoints - 2))));
+    std::size_t nextSampleAt = sampleInterval;
+
+    auto ToChartValue = [&](long double value)
+    {
+        if (!std::isfinite(value) || std::abs(value) > maxDouble)
+            throw std::overflow_error("Une valeur dépasse la plage représentable par les graphiques.");
+        return static_cast<double>(value);
+    };
+
+    auto AppendDataPoint = [&](long double time, long double income, long double contribution,
+                               long double incomeWithoutAdditionalContributions)
+    {
+        SimulationResult.timeline.push_back({
+            ToChartValue(std::min(time, simulationDuration) / SecondsPerYear),
+            ToChartValue(allCapital),
+            ToChartValue(personalInvest),
+            ToChartValue(gains),
+            ToChartValue(income),
+            ToChartValue(contribution),
+            ToChartValue(Montant),
+            ToChartValue(capitalWithoutAdditionalContributions),
+            ToChartValue(gainsWithoutAdditionalContributions),
+            ToChartValue(incomeWithoutAdditionalContributions)
+        });
+    };
+
+    AppendDataPoint(0.0L, 0.0L, 0.0L, 0.0L);
 
     while (true)
     {
@@ -116,6 +170,9 @@ void Invest::Invesstissement(double simulationDurationSeconds)
             8.0L * std::numeric_limits<double>::epsilon()
             * std::max(1.0L, eventTime);
 
+        long double incomeAtEvent = 0.0L;
+        long double incomeWithoutAdditionalContributionsAtEvent = 0.0L;
+        long double contributionAtEvent = 0.0L;
         for (std::size_t i = 0; i < nextEarnTimes.size(); ++i)
         {
             if (std::abs(nextEarnTimes[i] - eventTime) > eventTolerance)
@@ -123,15 +180,43 @@ void Invest::Invesstissement(double simulationDurationSeconds)
 
             const long double interval = EarnIntervalsSeconds[i];
             long double income = allCapital * annualRate * (interval / SecondsPerYear);
+            long double incomeWithoutAdditionalContributions =
+                capitalWithoutAdditionalContributions * annualRate * (interval / SecondsPerYear);
             if (FlatTaxe)
+            {
                 income *= 0.7L;
+                incomeWithoutAdditionalContributions *= 0.7L;
+            }
             allCapital += income;
             gains += income;
+            capitalWithoutAdditionalContributions += incomeWithoutAdditionalContributions;
+            gainsWithoutAdditionalContributions += incomeWithoutAdditionalContributions;
             lastIncome = income;
+            lastIncomeWithoutAdditionalContributions = incomeWithoutAdditionalContributions;
             bestIncome = std::max(bestIncome, income);
+            bestIncomeWithoutAdditionalContributions =
+                std::max(bestIncomeWithoutAdditionalContributions, incomeWithoutAdditionalContributions);
+            minimumIncome = std::min(minimumIncome, income);
+            minimumIncomeWithoutAdditionalContributions =
+                std::min(minimumIncomeWithoutAdditionalContributions, incomeWithoutAdditionalContributions);
+            ++incomePaymentCount;
+            const long double delta = income - meanIncome;
+            meanIncome += delta / static_cast<long double>(incomePaymentCount);
+            incomeM2 += delta * (income - meanIncome);
+            const long double baselineDelta =
+                incomeWithoutAdditionalContributions - meanIncomeWithoutAdditionalContributions;
+            meanIncomeWithoutAdditionalContributions +=
+                baselineDelta / static_cast<long double>(incomePaymentCount);
+            incomeM2WithoutAdditionalContributions += baselineDelta
+                * (incomeWithoutAdditionalContributions - meanIncomeWithoutAdditionalContributions);
+            incomeAtEvent += income;
+            incomeWithoutAdditionalContributionsAtEvent += incomeWithoutAdditionalContributions;
+            ++processedEvents;
             nextEarnTimes[i] += interval;
 
-            if (!std::isfinite(allCapital) || !std::isfinite(gains))
+            if (!std::isfinite(allCapital) || !std::isfinite(gains)
+                || !std::isfinite(capitalWithoutAdditionalContributions)
+                || !std::isfinite(gainsWithoutAdditionalContributions))
                 throw std::overflow_error("Le capital calculé dépasse la précision numérique disponible.");
         }
 
@@ -144,10 +229,72 @@ void Invest::Invesstissement(double simulationDurationSeconds)
             const long double amount = AdditionIntervalsSeconds[additionIndex].second;
             allCapital += amount;
             personalInvest += amount;
+            maximumContribution = std::max(maximumContribution, amount);
+            ++contributionPaymentCount;
+            contributionAtEvent += amount;
+            ++processedEvents;
             nextAdditionTimes[i] += AdditionIntervalsSeconds[additionIndex].first;
 
             if (!std::isfinite(allCapital) || !std::isfinite(personalInvest))
                 throw std::overflow_error("Le capital calculé dépasse la précision numérique disponible.");
+        }
+
+        if (processedEvents >= nextSampleAt)
+        {
+            AppendDataPoint(eventTime, incomeAtEvent, contributionAtEvent,
+                            incomeWithoutAdditionalContributionsAtEvent);
+            nextSampleAt = (processedEvents / sampleInterval + 1) * sampleInterval;
+        }
+    }
+
+    AppendDataPoint(simulationDuration, 0.0L, 0.0L, 0.0L);
+
+    SimulationResult.finalCapital = ToChartValue(allCapital);
+    SimulationResult.finalCapitalWithoutAdditionalContributions =
+        ToChartValue(capitalWithoutAdditionalContributions);
+    SimulationResult.totalContributions = ToChartValue(personalInvest);
+    SimulationResult.totalAdditionalContributions = ToChartValue(personalInvest - Montant);
+    SimulationResult.totalInterest = ToChartValue(gains);
+    SimulationResult.totalInterestWithoutAdditionalContributions =
+        ToChartValue(gainsWithoutAdditionalContributions);
+    SimulationResult.minimumIncome = incomePaymentCount == 0 ? 0.0 : ToChartValue(minimumIncome);
+    SimulationResult.minimumIncomeWithoutAdditionalContributions =
+        incomePaymentCount == 0 ? 0.0 : ToChartValue(minimumIncomeWithoutAdditionalContributions);
+    SimulationResult.averageIncome = incomePaymentCount == 0 ? 0.0 : ToChartValue(meanIncome);
+    SimulationResult.averageIncomeWithoutAdditionalContributions =
+        incomePaymentCount == 0 ? 0.0 : ToChartValue(meanIncomeWithoutAdditionalContributions);
+    SimulationResult.maximumIncome = ToChartValue(bestIncome);
+    SimulationResult.maximumIncomeWithoutAdditionalContributions =
+        ToChartValue(bestIncomeWithoutAdditionalContributions);
+    SimulationResult.lastIncome = ToChartValue(lastIncome);
+    SimulationResult.lastIncomeWithoutAdditionalContributions =
+        ToChartValue(lastIncomeWithoutAdditionalContributions);
+    SimulationResult.incomeStandardDeviation = incomePaymentCount == 0
+        ? 0.0
+        : ToChartValue(std::sqrt(incomeM2 / static_cast<long double>(incomePaymentCount)));
+    SimulationResult.incomeStandardDeviationWithoutAdditionalContributions = incomePaymentCount == 0
+        ? 0.0
+        : ToChartValue(std::sqrt(incomeM2WithoutAdditionalContributions
+            / static_cast<long double>(incomePaymentCount)));
+    SimulationResult.averageContribution = contributionPaymentCount == 0
+        ? 0.0
+        : ToChartValue((personalInvest - Montant)
+            / static_cast<long double>(contributionPaymentCount));
+    SimulationResult.maximumContribution = ToChartValue(maximumContribution);
+    SimulationResult.incomePaymentCount = incomePaymentCount;
+    SimulationResult.contributionPaymentCount = contributionPaymentCount;
+    SimulationResult.returnOnContributionsPercent = personalInvest == 0.0L
+        ? 0.0
+        : ToChartValue(gains / personalInvest * 100.0L);
+
+    if (Montant > 0.0 && personalInvest == Montant && simulationDurationSeconds > 0.0)
+    {
+        const long double annualizedReturn =
+            (std::pow(allCapital / Montant, SecondsPerYear / simulationDuration) - 1.0L) * 100.0L;
+        if (std::isfinite(annualizedReturn) && std::abs(annualizedReturn) <= maxDouble)
+        {
+            SimulationResult.annualizedReturnPercent = ToChartValue(annualizedReturn);
+            SimulationResult.hasAnnualizedReturn = true;
         }
     }
 
@@ -180,6 +327,11 @@ void Invest::Invesstissement(double simulationDurationSeconds)
 std::string Invest::Info()
 {
     return InfoFlux;
+}
+
+const InvestSimulationResult& Invest::Result() const
+{
+    return SimulationResult;
 }
 
 void Invest::DoAllInvest() {

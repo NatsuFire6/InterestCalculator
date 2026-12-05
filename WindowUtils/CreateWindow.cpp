@@ -11,6 +11,7 @@
 #include "imgui_impl_opengl3.h"
 #include "GLFW/glfw3.h"
 #include "../ImGUI/imgui/imgui.h"
+#include "implot.h"
 
 GLFWwindow* CreateWindow::InitGLFW()
 {
@@ -49,9 +50,11 @@ void CreateWindow::InitImGui(GLFWwindow* window)
     // ================================================
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    ImPlot::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     (void)io;
     ImGui::StyleColorsDark();
+    ImPlot::StyleColorsDark();
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 130");
 }
@@ -167,6 +170,7 @@ void CreateWindow::CleanWindows(GLFWwindow* window)
     // ================================================
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
+    ImPlot::DestroyContext();
     ImGui::DestroyContext();
     glfwDestroyWindow(window);
     glfwTerminate();
