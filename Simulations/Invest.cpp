@@ -7,69 +7,175 @@
 
 #include <iostream>
 #include <fstream>
+#include <algorithm>
+#include <limits>
 #include <cmath>
+#include <stdexcept>
+#include <utility>
 
-Invest::Invest(double montant, double taux, bool flatTaxe, std::vector<std::pair<double, double>> eachMonthOfMore, std::vector<double> eachMonthOfEarn, double monthOfSimulation)
-: Montant(montant), Taux(taux), FlatTaxe(flatTaxe), EachMonthOfMore(eachMonthOfMore), EachEarnMonth(eachMonthOfEarn), Month(monthOfSimulation)
+Invest::Invest(
+    double montant,
+    double taux,
+    bool flatTaxe,
+    std::vector<std::pair<double, double>> eachIntervalOfMoreSeconds,
+    std::vector<double> eachIntervalOfEarnSeconds,
+    double simulationDurationSeconds)
+: Montant(montant),
+  Taux(taux),
+  FlatTaxe(flatTaxe),
+  AdditionIntervalsSeconds(std::move(eachIntervalOfMoreSeconds)),
+  EarnIntervalsSeconds(std::move(eachIntervalOfEarnSeconds)),
+  SimulationDurationSeconds(simulationDurationSeconds)
 {
-    Invesstissement(Month);
+    Invesstissement(SimulationDurationSeconds);
 }
 
-void Invest::Invesstissement(double monthOfSimulation){
-    double monthResult = 0.0;
-    double bestMonthResult = 0.0;
-    double allCapital = Montant;
-    double gains = 0;
-    double personalInvest = allCapital;
+void Invest::Invesstissement(double simulationDurationSeconds)
+{
+    constexpr long double SecondsPerYear = 365.0L * 24.0L * 60.0L * 60.0L;
+    constexpr long double MaxScheduledEvents = 5'000'000.0L;
 
-    for (int i = 1; i <= monthOfSimulation; i++) {
+    if (!std::isfinite(Montant) || Montant < 0.0)
+        throw std::invalid_argument("Le montant initial doit être positif et fini.");
+    if (!std::isfinite(Taux) || Taux < 0.0 || Taux > 100.0)
+        throw std::invalid_argument("Le taux annuel doit être compris entre 0 et 100 %.");
+    if (!std::isfinite(simulationDurationSeconds) || simulationDurationSeconds < 0.0)
+        throw std::invalid_argument("La durée de simulation doit être positive et finie.");
 
-        //InfoFlux += "std::fmod("+FormatNumberToTextString(i)+", "+FormatNumberToTextString(EachEarnMonth)+") = " + std::to_string(std::fmod(i, EachEarnMonth)) +"\n";
+    for (double interval : EarnIntervalsSeconds)
+    {
+        if (!std::isfinite(interval) || interval <= 0.0)
+            throw std::invalid_argument("Chaque intervalle de revenu doit être supérieur à zéro.");
+    }
+    for (const auto& addition : AdditionIntervalsSeconds)
+    {
+        if (!std::isfinite(addition.first) || addition.first <= 0.0
+            || !std::isfinite(addition.second) || addition.second < 0.0)
+            throw std::invalid_argument("Chaque ajout doit avoir un intervalle positif et un montant non négatif.");
+    }
 
-        for (double monthOfEarn : EachEarnMonth)
+    const long double simulationDuration = simulationDurationSeconds;
+    const long double timeTolerance =
+        8.0L * std::numeric_limits<double>::epsilon()
+        * std::max(1.0L, simulationDuration);
+    long double scheduledEventCount = 0.0L;
+    if (Taux > 0.0)
+    {
+        for (double interval : EarnIntervalsSeconds)
+            scheduledEventCount += std::floor((simulationDuration + timeTolerance) / interval);
+    }
+    for (const auto& addition : AdditionIntervalsSeconds)
+    {
+        if (addition.second > 0.0)
+            scheduledEventCount += std::floor((simulationDuration + timeTolerance) / addition.first);
+    }
+    if (scheduledEventCount > MaxScheduledEvents)
+        throw std::length_error("La simulation contient trop d'événements à calculer.");
+
+    std::vector<long double> nextEarnTimes;
+    if (Taux > 0.0)
+    {
+        nextEarnTimes.reserve(EarnIntervalsSeconds.size());
+        for (double interval : EarnIntervalsSeconds)
+            nextEarnTimes.push_back(interval);
+    }
+
+    std::vector<long double> nextAdditionTimes;
+    std::vector<std::size_t> scheduledAdditionIndices;
+    nextAdditionTimes.reserve(AdditionIntervalsSeconds.size());
+    scheduledAdditionIndices.reserve(AdditionIntervalsSeconds.size());
+    for (std::size_t i = 0; i < AdditionIntervalsSeconds.size(); ++i)
+    {
+        if (AdditionIntervalsSeconds[i].second > 0.0)
         {
-            if (std::fmod(i, monthOfEarn) == 0)
-            {
-                monthResult = allCapital * (Taux / 100.0 / (12 / monthOfEarn));
-            }
-            else
-            {
-                monthResult = 0;
-            }
-            if (FlatTaxe) monthResult *= 0.7;
-            if(monthResult > bestMonthResult) bestMonthResult = monthResult;
-            allCapital += monthResult;
-            gains += monthResult;
-        }
-        //ss << "Vous aurez "<< allCapital << " au bout de "<< i/12 <<" annees et " << i%12 << " mois, soit " << personalInvest << " donnee de votre poche et " << gains << " d'argent generer, dont " << monthresult << " ce mois !"  << endl;
-        for (auto MonthAndMore : EachMonthOfMore)
-        {
-            if (std::fmod(i, MonthAndMore.first) == 0)
-            {
-                personalInvest += MonthAndMore.second;
-                allCapital += MonthAndMore.second;
-            }
+            nextAdditionTimes.push_back(AdditionIntervalsSeconds[i].first);
+            scheduledAdditionIndices.push_back(i);
         }
     }
+
+    long double allCapital = Montant;
+    long double gains = 0.0L;
+    long double personalInvest = allCapital;
+    long double bestIncome = 0.0L;
+    long double lastIncome = 0.0L;
+    const long double annualRate = static_cast<long double>(Taux) / 100.0L;
+    const long double infinity = std::numeric_limits<long double>::infinity();
+
+    while (true)
+    {
+        long double eventTime = infinity;
+        for (long double time : nextEarnTimes)
+            eventTime = std::min(eventTime, time);
+        for (long double time : nextAdditionTimes)
+            eventTime = std::min(eventTime, time);
+
+        if (!std::isfinite(eventTime) || eventTime > simulationDuration + timeTolerance)
+            break;
+
+        const long double eventTolerance =
+            8.0L * std::numeric_limits<double>::epsilon()
+            * std::max(1.0L, eventTime);
+
+        for (std::size_t i = 0; i < nextEarnTimes.size(); ++i)
+        {
+            if (std::abs(nextEarnTimes[i] - eventTime) > eventTolerance)
+                continue;
+
+            const long double interval = EarnIntervalsSeconds[i];
+            long double income = allCapital * annualRate * (interval / SecondsPerYear);
+            if (FlatTaxe)
+                income *= 0.7L;
+            allCapital += income;
+            gains += income;
+            lastIncome = income;
+            bestIncome = std::max(bestIncome, income);
+            nextEarnTimes[i] += interval;
+
+            if (!std::isfinite(allCapital) || !std::isfinite(gains))
+                throw std::overflow_error("Le capital calculé dépasse la précision numérique disponible.");
+        }
+
+        for (std::size_t i = 0; i < nextAdditionTimes.size(); ++i)
+        {
+            if (std::abs(nextAdditionTimes[i] - eventTime) > eventTolerance)
+                continue;
+
+            const std::size_t additionIndex = scheduledAdditionIndices[i];
+            const long double amount = AdditionIntervalsSeconds[additionIndex].second;
+            allCapital += amount;
+            personalInvest += amount;
+            nextAdditionTimes[i] += AdditionIntervalsSeconds[additionIndex].first;
+
+            if (!std::isfinite(allCapital) || !std::isfinite(personalInvest))
+                throw std::overflow_error("Le capital calculé dépasse la précision numérique disponible.");
+        }
+    }
+
+    auto FormatMoney = [](long double amount)
+    {
+        return FormatNumberToTextString(amount, 15);
+    };
+
     InfoFlux += "\nInvestissement créé avec les paramètres : \n "
-        + FormatNumberToTextString(Montant) + " euros, \n "
-        + FormatNumberToTextString(Taux) + "%% d'intérêts perçu tous les : \n ";
-    for (double monthOfEarn : EachEarnMonth)
+        + FormatMoney(Montant) + " euros, \n "
+        + FormatNumberToTextString(Taux, 4) + "%% d'intérêts annuels perçus tous les : \n ";
+    for (double intervalSeconds : EarnIntervalsSeconds)
     {
-        InfoFlux += " " + FormatDuration(TimeUnit::Month, monthOfEarn) + ", \n ";
+        InfoFlux += " " + FormatDuration(TimeUnit::Seconde, intervalSeconds) + ", \n ";
     }
-    for (auto MonthAndMore : EachMonthOfMore)
+    for (const auto& addition : AdditionIntervalsSeconds)
     {
-        InfoFlux += FormatNumberToTextString(MonthAndMore.second) + " euros investis en plus chaque " + FormatDuration(TimeUnit::Month, MonthAndMore.first)+ ", \n ";
-
+        InfoFlux += FormatMoney(addition.second) + " euros investis en plus chaque "
+            + FormatDuration(TimeUnit::Seconde, addition.first) + ", \n ";
     }
     InfoFlux += std::string(FlatTaxe ? "avec flat taxe" : "sans flat taxe") + " !"
-        + "\nAu bout de " + FormatDuration(TimeUnit::Month, monthOfSimulation) + ", \n "
-        + "Vous aurez " + FormatNumberToTextString(allCapital) + " euros, \n "
-        + "Soit " + FormatNumberToTextString(personalInvest) + " donnée de votre poche et " + FormatNumberToTextString(gains) + " d'argent généré, \n "
-        + "dont " + FormatNumberToTextString(monthResult) + " ce dernier mois, votre meilleur mois à généré " + FormatNumberToTextString(bestMonthResult) + " !\n";
-
-};
+        + "\nAu bout de " + FormatDuration(TimeUnit::Seconde, simulationDurationSeconds) + ", \n "
+        + "Vous aurez " + FormatMoney(allCapital) + " euros, \n "
+        + "Soit " + FormatMoney(personalInvest) + " apportés par vous et "
+        + FormatMoney(gains) + " d'intérêts générés, \n "
+        + "dont " + FormatMoney(lastIncome) + " lors du dernier versement, "
+        + "votre meilleur versement ayant généré " + FormatMoney(bestIncome) + " !\n";
+}
 
 std::string Invest::Info()
 {

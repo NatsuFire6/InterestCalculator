@@ -10,7 +10,10 @@
 class Invest {
     public:
         Invest() = delete;
-        Invest(double montant, double taux, bool flatTaxe = true, std::vector<std::pair<double, double>> eachMonthOfMore = {{1,0}}, std::vector<double> eachMonthOfEarn = {1}, double month = 120);
+        Invest(double montant, double taux, bool flatTaxe = true,
+               std::vector<std::pair<double, double>> eachIntervalOfMoreSeconds = {{2592000, 0}},
+               std::vector<double> eachIntervalOfEarnSeconds = {2592000},
+               double simulationDurationSeconds = 31536000);
 
         std::string Info();
         static void DoAllInvest();
@@ -19,12 +22,12 @@ class Invest {
         double Montant;
         double Taux;
         bool FlatTaxe;
-        std::vector<std::pair<double, double>> EachMonthOfMore;
-        std::vector<double> EachEarnMonth;
-        double Month;
+        std::vector<std::pair<double, double>> AdditionIntervalsSeconds;
+        std::vector<double> EarnIntervalsSeconds;
+        double SimulationDurationSeconds;
         std::string InfoFlux;
 
-        void Invesstissement(double monthOfSimulation);
+        void Invesstissement(double simulationDurationSeconds);
 
 };
 #endif
