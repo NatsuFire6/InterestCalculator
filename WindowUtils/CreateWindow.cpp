@@ -24,7 +24,7 @@ GLFWwindow* CreateWindow::InitGLFW()
         //return -1;
     }
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
 
     GLFWwindow* window = glfwCreateWindow(
         1280,
@@ -158,10 +158,12 @@ void CreateWindow::WindowsLife(GLFWwindow* window, const std::function<void()>& 
     while (!glfwWindowShouldClose(window))
     {
         DoNewFrame();
-        fLife();
+        if (fLife)
+            fLife();
         DoRender(window);
     }
-    fDead();
+    if (fDead)
+        fDead();
 }
 void CreateWindow::CleanWindows(GLFWwindow* window)
 {

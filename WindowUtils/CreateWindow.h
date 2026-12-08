@@ -13,14 +13,14 @@ class CreateWindow
 {
 public :
     static void Start();
-    static void Start(const std::function<void()>& fLife, const std::function<void()>& fDead = nullptr);
+    static void Start(const std::function<void()>& fLife, const std::function<void()>& fDead = {});
 private:
     static GLFWwindow* InitGLFW();
     static void InitImGui(GLFWwindow*);
     static void DoRender(GLFWwindow*);
     static void DoNewFrame();
     static void WindowsLife(GLFWwindow*);
-    static void WindowsLife(GLFWwindow*, const std::function<void()>& fLife, const std::function<void()>& fDead = nullptr);
+    static void WindowsLife(GLFWwindow*, const std::function<void()>& fLife, const std::function<void()>& fDead = {});
     static void CleanWindows(GLFWwindow*);
 };
 

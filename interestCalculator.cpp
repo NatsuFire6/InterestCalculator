@@ -49,19 +49,22 @@ namespace
 {
     constexpr double SecondsPerMonth = DurationInput::SecondsPerMonth;
     constexpr double SecondsPerYear = DurationInput::SecondsPerYear;
+    using SimulationClock = std::chrono::system_clock;
 
-    std::string FormatDateTimeAfter(double durationSeconds)
+    std::string FormatDateTimeAfter(
+        double durationSeconds,
+        SimulationClock::time_point simulationStart)
     {
-        using Clock = std::chrono::system_clock;
-        const auto now = Clock::now();
         const long double maxSeconds =
-            std::chrono::duration<long double>(Clock::time_point::max() - now).count();
-        if (!std::isfinite(durationSeconds) || durationSeconds > maxSeconds)
+            std::chrono::duration<long double>(
+                SimulationClock::time_point::max() - simulationStart).count();
+        if (!std::isfinite(durationSeconds) || durationSeconds < 0.0
+            || durationSeconds > maxSeconds)
             return "Date de fin hors limites";
 
-        const auto endTime = now + std::chrono::duration_cast<Clock::duration>(
+        const auto endTime = simulationStart + std::chrono::duration_cast<SimulationClock::duration>(
             std::chrono::duration<double>(durationSeconds));
-        const std::time_t endTimeT = Clock::to_time_t(endTime);
+        const std::time_t endTimeT = SimulationClock::to_time_t(endTime);
         std::tm localTime{};
         if (localtime_s(&localTime, &endTimeT) != 0)
             return "Date de fin indisponible";
@@ -77,6 +80,35 @@ namespace
                << "h" << std::setw(2) << localTime.tm_min
                << " et " << std::setw(2) << localTime.tm_sec << " secondes";
         return result.str();
+    }
+
+    std::string FormatDateTimeAfter(double durationSeconds)
+    {
+        return FormatDateTimeAfter(durationSeconds, SimulationClock::now());
+    }
+
+    double GetEffectiveStart(double startDelaySeconds, bool startAtSimulationStart)
+    {
+        return startAtSimulationStart ? 0.0 : startDelaySeconds;
+    }
+
+    double GetEffectiveEnd(
+        double startSeconds,
+        double endDelaySeconds,
+        bool endAtSimulationEnd,
+        double simulationDurationSeconds)
+    {
+        if (endAtSimulationEnd || startSeconds >= simulationDurationSeconds)
+            return simulationDurationSeconds;
+        return startSeconds + std::min(endDelaySeconds, simulationDurationSeconds - startSeconds);
+    }
+
+    double AddDurationsForDisplay(double firstSeconds, double secondSeconds)
+    {
+        const double maximumSeconds = DurationInput::MaximumSeconds;
+        return secondSeconds > maximumSeconds - firstSeconds
+            ? maximumSeconds
+            : firstSeconds + secondSeconds;
     }
 
     std::string GetSimulationEndTime(double durationSeconds)
@@ -114,7 +146,7 @@ int main()
     // ex : "auto incremente = [&](int compteur) -> int"
 
     // "auto func = []() -> void" est équivalent à "auto func = []"
-    std::cout << FormatDuration(TimeUnit::Year, 2.5) << '\n';
+    /*std::cout << FormatDuration(TimeUnit::Year, 2.5) << '\n';
     std::cout << FormatDuration(TimeUnit::Month, 15) << '\n';
     std::cout << FormatDuration(TimeUnit::Hour, 1250) << '\n';
     std::cout << FormatDuration(TimeUnit::Seconde, 125.75) << '\n';
@@ -123,7 +155,7 @@ int main()
     std::cout << FormatDuration( TimeUnit::Month, 1.0, year_month_day{year{2026}, January, day{31}})  << '\n';
     std::cout << FormatDuration( TimeUnit::Month, 1.0, year_month_day{year{2026}, February, day{1}} ) << '\n';
     std::cout << FormatDuration( TimeUnit::Year, 1.0, year_month_day{year{2024}, February, day{29}} ) << '\n';
-
+*/
     auto func = []
     {
         /*if (ImGui::Begin("Choose param"))
@@ -201,9 +233,40 @@ int main()
        //DrawRGBAnimatedBorder("testColor");
         ImGui::Begin("Fenêtre de simulation d'investissement");
         static bool unitsOnSameLine = false;
+        static bool simulationDurationOnSameLine = false;
+        static std::vector<bool> incomeDurationLayouts;
+        static std::vector<bool> incomeStartDurationLayouts;
+        static std::vector<bool> incomeEndDurationLayouts;
+        static std::vector<bool> additionDurationLayouts;
+        static std::vector<bool> additionStartDurationLayouts;
+        static std::vector<bool> additionEndDurationLayouts;
         static bool showDashboard = false;
         static InvestDashboard dashboard;
-        ImGui::Checkbox("Afficher les temporalités sur une seule ligne", &unitsOnSameLine);
+        if (ImGui::Checkbox("Afficher les temporalités sur une seule ligne", &unitsOnSameLine))
+        {
+            std::fill(incomeDurationLayouts.begin(), incomeDurationLayouts.end(), unitsOnSameLine);
+            std::fill(incomeStartDurationLayouts.begin(), incomeStartDurationLayouts.end(), unitsOnSameLine);
+            std::fill(incomeEndDurationLayouts.begin(), incomeEndDurationLayouts.end(), unitsOnSameLine);
+            std::fill(additionDurationLayouts.begin(), additionDurationLayouts.end(), unitsOnSameLine);
+            std::fill(additionStartDurationLayouts.begin(), additionStartDurationLayouts.end(), unitsOnSameLine);
+            std::fill(additionEndDurationLayouts.begin(), additionEndDurationLayouts.end(), unitsOnSameLine);
+            simulationDurationOnSameLine = unitsOnSameLine;
+        }
+
+        auto DrawScheduleDuration = [&](const char* layoutLabel, const char* durationId,
+                                        double& seconds, std::vector<bool>& layouts,
+                                        std::size_t index, bool disabled,
+                                        double minimumSeconds)
+        {
+            bool sameLine = layouts[index];
+            if (ImGui::Checkbox(layoutLabel, &sameLine))
+                layouts[index] = sameLine;
+            ImGui::BeginDisabled(disabled);
+            DurationInput::Draw(
+                durationId, seconds, minimumSeconds, sameLine,
+                DurationInput::MaximumSeconds);
+            ImGui::EndDisabled();
+        };
 
         /*float hue = fmodf(ImGui::GetTime() * 0.33f, 1.0f);
         ImU32 colorRGB = ImGui::GetColorU32(static_cast<ImGuiCol>(ImColor::HSV(hue, 1.0f, 1.0f)));
@@ -225,8 +288,11 @@ int main()
         static double montant = 0, taux = 0, simulationDurationSeconds = SecondsPerMonth;
         static int isFlatTaxe = 0, nbrOfMore = 1, nbrOfEarn = 1;
         bool IsFlatTaxe = isFlatTaxe == 1;
-        static std::vector<std::pair<double, double>> AdditionIntervalsSeconds{{SecondsPerMonth, 0}};
-        static std::vector<double> EarnIntervalsSeconds{SecondsPerMonth};
+        static std::vector<InvestAdditionSchedule> AdditionSchedules{
+            {SecondsPerMonth, 0.0, 0.0, 0.0, true, true}};
+        static std::vector<InvestIncomeSchedule> IncomeSchedules{
+            {SecondsPerMonth, 0.0, 0.0, true, true}};
+        const auto simulationStart = SimulationClock::now();
 
         if (ImGui::CollapsingHeader("Paramètres de l'investissement", ImGuiTreeNodeFlags_DefaultOpen))
         {
@@ -251,18 +317,70 @@ int main()
             {
                 ImGui::BeginChild("##masterChildGain", {0,0}, ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AutoResizeX);
                 ImGui::DragDouble("Nombre d'éléments dans la liste qui suit##gain", &nbrOfEarn, 0, 1, 100, nullptr,0, 1, 5);
-                if (EarnIntervalsSeconds.size() < nbrOfEarn) EarnIntervalsSeconds.resize(nbrOfEarn, SecondsPerMonth);
-                if (EarnIntervalsSeconds.size() > nbrOfEarn) EarnIntervalsSeconds.resize(nbrOfEarn);
+                if (IncomeSchedules.size() < static_cast<std::size_t>(nbrOfEarn))
+                    IncomeSchedules.resize(
+                        static_cast<std::size_t>(nbrOfEarn),
+                        {SecondsPerMonth, 0.0, 0.0, true, true});
+                if (IncomeSchedules.size() > static_cast<std::size_t>(nbrOfEarn))
+                    IncomeSchedules.resize(static_cast<std::size_t>(nbrOfEarn));
+                incomeDurationLayouts.resize(IncomeSchedules.size(), unitsOnSameLine);
+                incomeStartDurationLayouts.resize(IncomeSchedules.size(), unitsOnSameLine);
+                incomeEndDurationLayouts.resize(IncomeSchedules.size(), unitsOnSameLine);
                 for (int i = 0; i < nbrOfEarn; ++i)
                 {
                     ImGui::PushID(i);
                     ImGui::BeginChild("##childGain",{0,0}, ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AutoResizeX);
+                    InvestIncomeSchedule& schedule = IncomeSchedules[static_cast<std::size_t>(i)];
 
-                    ImGui::Text("Délai entre deux versements de revenus");
-                    DurationInput::Draw(
-                        "##eachMonthDD", EarnIntervalsSeconds[i], 1.0, unitsOnSameLine);
-                    const std::string nextIncomeDate = FormatDateTimeAfter(EarnIntervalsSeconds[i]);
-                    ImGui::Text("Prochain versement de revenus le %s", nextIncomeDate.c_str());
+                    ImGui::Text("Fréquence de versement des revenus");
+                    DrawScheduleDuration(
+                        "Afficher les temporalités sur une seule ligne##income-frequency-layout",
+                        "##eachMonthDD", schedule.intervalSeconds, incomeDurationLayouts,
+                        static_cast<std::size_t>(i), false, 1.0);
+
+                    ImGui::Checkbox(
+                        "Le début correspond au début de la simulation##income-start",
+                        &schedule.startAtSimulationStart);
+                    ImGui::Text("Délai entre le début de la simulation et le début des gains");
+                    DrawScheduleDuration(
+                        "Afficher les temporalités sur une seule ligne##income-start-layout",
+                        "##income-start-delay", schedule.startDelaySeconds,
+                        incomeStartDurationLayouts, static_cast<std::size_t>(i),
+                        schedule.startAtSimulationStart, 0.0);
+
+                    ImGui::Checkbox(
+                        "La fin correspond à la fin de la simulation##income-end",
+                        &schedule.endAtSimulationEnd);
+                    ImGui::Text("Durée entre le début des gains et leur arrêt");
+                    DrawScheduleDuration(
+                        "Afficher les temporalités sur une seule ligne##income-end-layout",
+                        "##income-end-delay", schedule.endDelaySeconds,
+                        incomeEndDurationLayouts, static_cast<std::size_t>(i),
+                        schedule.endAtSimulationEnd, 0.0);
+
+                    const double startSeconds = GetEffectiveStart(
+                        schedule.startDelaySeconds, schedule.startAtSimulationStart);
+                    const double endSeconds = GetEffectiveEnd(
+                        startSeconds, schedule.endDelaySeconds,
+                        schedule.endAtSimulationEnd, simulationDurationSeconds);
+                    const double firstPaymentSeconds =
+                        AddDurationsForDisplay(startSeconds, schedule.intervalSeconds);
+                    const double secondPaymentSeconds =
+                        AddDurationsForDisplay(firstPaymentSeconds, schedule.intervalSeconds);
+                    const std::string startDate =
+                        FormatDateTimeAfter(startSeconds, simulationStart);
+                    const std::string firstIncomeDate =
+                        FormatDateTimeAfter(firstPaymentSeconds, simulationStart);
+                    const std::string secondIncomeDate =
+                        FormatDateTimeAfter(secondPaymentSeconds, simulationStart);
+                    const std::string endDate = FormatDateTimeAfter(endSeconds, simulationStart);
+                    ImGui::Text("Les gains commencent le %s", startDate.c_str());
+                    ImGui::Text("Premier versement prévu le %s", firstIncomeDate.c_str());
+                    ImGui::Text("Deuxième versement prévu le %s", secondIncomeDate.c_str());
+                    ImGui::Text("Les gains s'arrêtent le %s", endDate.c_str());
+                    if (firstPaymentSeconds > endSeconds
+                        || firstPaymentSeconds > simulationDurationSeconds)
+                        ImGui::TextWrapped("Aucun versement de cet échéancier n'aura lieu pendant la simulation.");
 
                     ImGui::EndChild();
                     ImGui::PopID();
@@ -274,21 +392,76 @@ int main()
             {
                 ImGui::BeginChild("##masterChildAjout", {0,0}, ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AutoResizeX);
                 ImGui::DragDouble("Nombre d'éléments dans la liste qui suit##ajout", &nbrOfMore, 0, 1, 100, nullptr,0, 1, 5);
-                if (AdditionIntervalsSeconds.size() < nbrOfMore) AdditionIntervalsSeconds.resize(nbrOfMore, {SecondsPerMonth, 0.0});
-                if (AdditionIntervalsSeconds.size() > nbrOfMore) AdditionIntervalsSeconds.resize(nbrOfMore);
+                if (AdditionSchedules.size() < static_cast<std::size_t>(nbrOfMore))
+                    AdditionSchedules.resize(
+                        static_cast<std::size_t>(nbrOfMore),
+                        {SecondsPerMonth, 0.0, 0.0, 0.0, true, true});
+                if (AdditionSchedules.size() > static_cast<std::size_t>(nbrOfMore))
+                    AdditionSchedules.resize(static_cast<std::size_t>(nbrOfMore));
+                additionDurationLayouts.resize(AdditionSchedules.size(), unitsOnSameLine);
+                additionStartDurationLayouts.resize(AdditionSchedules.size(), unitsOnSameLine);
+                additionEndDurationLayouts.resize(AdditionSchedules.size(), unitsOnSameLine);
                 for (int i = 0; i < nbrOfMore; ++i)
                 {
                     ImGui::PushID(i);
                     ImGui::BeginChild("##childAjout",{0,0}, ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AutoResizeX);
+                    InvestAdditionSchedule& schedule = AdditionSchedules[static_cast<std::size_t>(i)];
 
-                    ImGui::Text("Ajouter %.2f€", AdditionIntervalsSeconds[i].second);
-                    DurationInput::Draw(
-                        "##monthMoreDD", AdditionIntervalsSeconds[i].first, 1.0, unitsOnSameLine);
-                    const std::string nextAdditionDate =
-                        FormatDateTimeAfter(AdditionIntervalsSeconds[i].first);
-                    ImGui::Text("Votre prochain ajout de %.2f€ sera effectué le %s",
-                                AdditionIntervalsSeconds[i].second, nextAdditionDate.c_str());
-                    ImGui::DragDouble("##moreDD", &AdditionIntervalsSeconds[i].second, 1., 0., DBL_MAX, "%.2f€", 0., 100., 1000.);
+                    ImGui::Text("Montant de chaque ajout");
+                    ImGui::DragDouble(
+                        "##moreDD", &schedule.amount, 1.0, 0.0, DBL_MAX,
+                        "%.2f€", 0, 100.0, 1000.0);
+                    ImGui::Text("Fréquence des ajouts");
+                    DrawScheduleDuration(
+                        "Afficher les temporalités sur une seule ligne##addition-frequency-layout",
+                        "##monthMoreDD", schedule.intervalSeconds,
+                        additionDurationLayouts, static_cast<std::size_t>(i), false, 1.0);
+
+                    ImGui::Checkbox(
+                        "Le début correspond au début de la simulation##addition-start",
+                        &schedule.startAtSimulationStart);
+                    ImGui::Text("Délai entre le début de la simulation et le début des ajouts");
+                    DrawScheduleDuration(
+                        "Afficher les temporalités sur une seule ligne##addition-start-layout",
+                        "##addition-start-delay", schedule.startDelaySeconds,
+                        additionStartDurationLayouts, static_cast<std::size_t>(i),
+                        schedule.startAtSimulationStart, 0.0);
+
+                    ImGui::Checkbox(
+                        "La fin correspond à la fin de la simulation##addition-end",
+                        &schedule.endAtSimulationEnd);
+                    ImGui::Text("Durée entre le début des ajouts et leur arrêt");
+                    DrawScheduleDuration(
+                        "Afficher les temporalités sur une seule ligne##addition-end-layout",
+                        "##addition-end-delay", schedule.endDelaySeconds,
+                        additionEndDurationLayouts, static_cast<std::size_t>(i),
+                        schedule.endAtSimulationEnd, 0.0);
+
+                    const double startSeconds = GetEffectiveStart(
+                        schedule.startDelaySeconds, schedule.startAtSimulationStart);
+                    const double endSeconds = GetEffectiveEnd(
+                        startSeconds, schedule.endDelaySeconds,
+                        schedule.endAtSimulationEnd, simulationDurationSeconds);
+                    const double firstAdditionSeconds =
+                        AddDurationsForDisplay(startSeconds, schedule.intervalSeconds);
+                    const double secondAdditionSeconds =
+                        AddDurationsForDisplay(firstAdditionSeconds, schedule.intervalSeconds);
+                    const std::string startDate =
+                        FormatDateTimeAfter(startSeconds, simulationStart);
+                    const std::string firstAdditionDate =
+                        FormatDateTimeAfter(firstAdditionSeconds, simulationStart);
+                    const std::string secondAdditionDate =
+                        FormatDateTimeAfter(secondAdditionSeconds, simulationStart);
+                    const std::string endDate = FormatDateTimeAfter(endSeconds, simulationStart);
+                    ImGui::Text("Les ajouts commencent le %s", startDate.c_str());
+                    ImGui::Text("Premier ajout de %.2f€ prévu le %s",
+                                schedule.amount, firstAdditionDate.c_str());
+                    ImGui::Text("Deuxième ajout de %.2f€ prévu le %s",
+                                schedule.amount, secondAdditionDate.c_str());
+                    ImGui::Text("Les ajouts s'arrêtent le %s", endDate.c_str());
+                    if (firstAdditionSeconds > endSeconds
+                        || firstAdditionSeconds > simulationDurationSeconds)
+                        ImGui::TextWrapped("Aucun ajout de cet échéancier n'aura lieu pendant la simulation.");
 
                     ImGui::EndChild();
                     ImGui::PopID();
@@ -303,8 +476,12 @@ int main()
             ImGui::SliderInt("##flatTaxe", &isFlatTaxe, 0, 1, FlatTaxeValue, ImGuiSliderFlags_NoInput);
 
             ImGui::Text("Durée de la simulation");
+            ImGui::Checkbox(
+                "Afficher les temporalités sur une seule ligne##simulation-duration",
+                &simulationDurationOnSameLine);
             DurationInput::Draw(
-                "##monthOfSimuDD", simulationDurationSeconds, 0.0, unitsOnSameLine);
+                "##monthOfSimuDD", simulationDurationSeconds, 0.0,
+                simulationDurationOnSameLine);
             const std::string endTime = GetSimulationEndTime(simulationDurationSeconds);
             ImGui::Text("%s", endTime.c_str());
         }
@@ -312,7 +489,7 @@ int main()
         static std::string resultString;
         static char simulationName[128]{};
         ImGui::InputText("Nom de la simulation (facultatif)", simulationName, sizeof(simulationName));
-        if (ImGui::Button("Générer 3 simulations par défaut"))
+        if (ImGui::Button("Générer 6 simulations par défaut"))
         {
             try
             {
@@ -320,8 +497,8 @@ int main()
                     2500.0,
                     3.5,
                     true,
-                    {{DurationInput::SecondsPerMonth, 150.0}},
-                    {DurationInput::SecondsPerMonth},
+                    {{DurationInput::SecondsPerMonth, 150.0, 0.0, 0.0, true, true}},
+                    {{DurationInput::SecondsPerMonth, 0.0, 0.0, true, true}},
                     10.0 * DurationInput::SecondsPerYear
                 };
                 Invest dynamique{
@@ -329,10 +506,10 @@ int main()
                     8.5,
                     false,
                     {
-                        {DurationInput::SecondsPerMonth, 250.0},
-                        {DurationInput::SecondsPerYear, 1000.0}
+                        {DurationInput::SecondsPerMonth, 250.0, 0.0, 0.0, true, true},
+                        {DurationInput::SecondsPerYear, 1000.0, 0.0, 0.0, true, true}
                     },
-                    {3.0 * DurationInput::SecondsPerMonth},
+                    {{3.0 * DurationInput::SecondsPerMonth, 0.0, 0.0, true, true}},
                     15.0 * DurationInput::SecondsPerYear
                 };
                 Invest sansAjouts{
@@ -340,13 +517,79 @@ int main()
                     1.2,
                     true,
                     {},
-                    {DurationInput::SecondsPerMonth},
+                    {{DurationInput::SecondsPerMonth, 0.0, 0.0, true, true}},
+                    20.0 * DurationInput::SecondsPerYear
+                };
+                Invest calendriersMultiples{
+                    5000.0,
+                    4.75,
+                    true,
+                    {
+                        {DurationInput::SecondsPerMonth, 50.0, 0.0, 0.0, true, true},
+                        {3.0 * DurationInput::SecondsPerMonth, 250.0,
+                         2.0 * DurationInput::SecondsPerYear,
+                         4.0 * DurationInput::SecondsPerYear, false, false},
+                        {DurationInput::SecondsPerYear, 900.0, 0.0, 0.0, true, true},
+                        {2.0 * DurationInput::SecondsPerMonth, 20.0,
+                         1.5 * DurationInput::SecondsPerYear,
+                         5.0 * DurationInput::SecondsPerYear, false, false},
+                        {DurationInput::SecondsPerWeek, 5.0, 0.0,
+                         2.0 * DurationInput::SecondsPerYear, true, false},
+                        {6.0 * DurationInput::SecondsPerMonth, 1000.0,
+                         8.0 * DurationInput::SecondsPerYear, 0.0, false, true}
+                    },
+                    {
+                        {DurationInput::SecondsPerMonth, 0.0, 0.0, true, true},
+                        {3.0 * DurationInput::SecondsPerMonth,
+                         4.0 * DurationInput::SecondsPerYear,
+                         3.0 * DurationInput::SecondsPerYear, false, false}
+                    },
+                    15.0 * DurationInput::SecondsPerYear
+                };
+                Invest microVersements{
+                    0.01,
+                    0.01,
+                    false,
+                    {
+                        {DurationInput::SecondsPerWeek, 0.01, 0.0, 0.0, true, true},
+                        {DurationInput::SecondsPerWeek, 0.005,
+                         DurationInput::SecondsPerYear,
+                         12.0 * DurationInput::SecondsPerYear, false, false},
+                        {DurationInput::SecondsPerMonth, 0.10,
+                         5.0 * DurationInput::SecondsPerYear,
+                         10.0 * DurationInput::SecondsPerYear, false, false}
+                    },
+                    {{DurationInput::SecondsPerMonth, 0.0, 0.0, true, true}},
+                    25.0 * DurationInput::SecondsPerYear
+                };
+                Invest grandeEchelle{
+                    1000000000.0,
+                    2.5,
+                    true,
+                    {
+                        {DurationInput::SecondsPerYear, 250000.0,
+                         19.0 * DurationInput::SecondsPerYear,
+                         1.0 * DurationInput::SecondsPerYear, false, false},
+                        {3.0 * DurationInput::SecondsPerMonth, 15000.0,
+                         3.0 * DurationInput::SecondsPerYear,
+                         0.5 * DurationInput::SecondsPerYear, false, false},
+                        {12.0 * DurationInput::SecondsPerYear, 300000000.0,
+                         0.0, 0.0, true, true}
+                    },
+                    {
+                        {DurationInput::SecondsPerYear,
+                         3.0 * DurationInput::SecondsPerYear, 0.0, false, true},
+                        {6.0 * DurationInput::SecondsPerMonth, 0.0, 0.0, true, true}
+                    },
                     20.0 * DurationInput::SecondsPerYear
                 };
 
                 dashboard.AddSimulation(prudent.Result(), "Épargne prudente");
                 dashboard.AddSimulation(dynamique.Result(), "Portefeuille dynamique");
                 dashboard.AddSimulation(sansAjouts.Result(), "Capital sans ajouts");
+                dashboard.AddSimulation(calendriersMultiples.Result(), "Échéanciers multiples");
+                dashboard.AddSimulation(microVersements.Result(), "Micro-versements hebdomadaires");
+                dashboard.AddSimulation(grandeEchelle.Result(), "Capital à grande échelle");
                 showDashboard = true;
             }
             catch (const std::invalid_argument& error)
@@ -370,8 +613,8 @@ int main()
         {
             try
             {
-                Invest inv {montant, taux, IsFlatTaxe, AdditionIntervalsSeconds,
-                            EarnIntervalsSeconds, simulationDurationSeconds};
+                Invest inv {montant, taux, IsFlatTaxe, AdditionSchedules,
+                            IncomeSchedules, simulationDurationSeconds};
                 resultString = inv.Info();
                 dashboard.AddSimulation(inv.Result(), simulationName);
                 simulationName[0] = '\0';
@@ -400,7 +643,7 @@ int main()
         }
 
         ImGui::End();
-        dashboard.Draw(&showDashboard, unitsOnSameLine);
+        dashboard.Draw(&showDashboard);
     };
     CreateWindow::Start(func);
     return 0;

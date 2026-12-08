@@ -17,14 +17,14 @@ Invest::Invest(
     double montant,
     double taux,
     bool flatTaxe,
-    std::vector<std::pair<double, double>> eachIntervalOfMoreSeconds,
-    std::vector<double> eachIntervalOfEarnSeconds,
+    std::vector<InvestAdditionSchedule> additionSchedules,
+    std::vector<InvestIncomeSchedule> incomeSchedules,
     double simulationDurationSeconds)
 : Montant(montant),
   Taux(taux),
   FlatTaxe(flatTaxe),
-  AdditionIntervalsSeconds(std::move(eachIntervalOfMoreSeconds)),
-  EarnIntervalsSeconds(std::move(eachIntervalOfEarnSeconds)),
+  AdditionSchedules(std::move(additionSchedules)),
+  IncomeSchedules(std::move(incomeSchedules)),
   SimulationDurationSeconds(simulationDurationSeconds)
 {
     Invesstissement(SimulationDurationSeconds);
@@ -43,16 +43,21 @@ void Invest::Invesstissement(double simulationDurationSeconds)
     if (!std::isfinite(simulationDurationSeconds) || simulationDurationSeconds < 0.0)
         throw std::invalid_argument("La durée de simulation doit être positive et finie.");
 
-    for (double interval : EarnIntervalsSeconds)
+    for (const InvestIncomeSchedule& schedule : IncomeSchedules)
     {
-        if (!std::isfinite(interval) || interval <= 0.0)
-            throw std::invalid_argument("Chaque intervalle de revenu doit être supérieur à zéro.");
+        if (!std::isfinite(schedule.intervalSeconds) || schedule.intervalSeconds <= 0.0
+            || !std::isfinite(schedule.startDelaySeconds) || schedule.startDelaySeconds < 0.0
+            || !std::isfinite(schedule.endDelaySeconds) || schedule.endDelaySeconds < 0.0)
+            throw std::invalid_argument(
+                "Chaque échéancier de revenu doit avoir un intervalle positif et des délais non négatifs.");
     }
-    for (const auto& addition : AdditionIntervalsSeconds)
+    for (const InvestAdditionSchedule& schedule : AdditionSchedules)
     {
-        if (!std::isfinite(addition.first) || addition.first <= 0.0
-            || !std::isfinite(addition.second) || addition.second < 0.0)
-            throw std::invalid_argument("Chaque ajout doit avoir un intervalle positif et un montant non négatif.");
+        if (!std::isfinite(schedule.intervalSeconds) || schedule.intervalSeconds <= 0.0
+            || !std::isfinite(schedule.amount) || schedule.amount < 0.0
+            || !std::isfinite(schedule.startDelaySeconds) || schedule.startDelaySeconds < 0.0
+            || !std::isfinite(schedule.endDelaySeconds) || schedule.endDelaySeconds < 0.0)
+            throw std::invalid_argument("Chaque ajout doit avoir un intervalle positif, un montant non négatif et des délais valides.");
     }
 
     const long double simulationDuration = simulationDurationSeconds;
@@ -60,16 +65,60 @@ void Invest::Invesstissement(double simulationDurationSeconds)
     const long double timeTolerance =
         8.0L * std::numeric_limits<double>::epsilon()
         * std::max(1.0L, simulationDuration);
+    const long double infinity = std::numeric_limits<long double>::infinity();
+
+    auto GetScheduleWindow = [&](double startDelaySeconds, double endDelaySeconds,
+                                 bool startAtSimulationStart, bool endAtSimulationEnd)
+    {
+        const long double start = startAtSimulationStart
+            ? 0.0L
+            : static_cast<long double>(startDelaySeconds);
+        const long double end = endAtSimulationEnd || start >= simulationDuration
+            ? simulationDuration
+            : start + std::min(
+                static_cast<long double>(endDelaySeconds), simulationDuration - start);
+        return std::pair<long double, long double>{start, end};
+    };
+
+    auto CountScheduleEvents = [&](double intervalSeconds, long double start, long double end,
+                                   bool firstEventAtStart)
+    {
+        if (start > simulationDuration + timeTolerance || end < start)
+            return 0.0L;
+        const long double interval = intervalSeconds;
+        if (!firstEventAtStart
+            && (start >= simulationDuration
+                || interval > simulationDuration - start + timeTolerance))
+            return 0.0L;
+        const long double firstEvent = firstEventAtStart ? start : start + interval;
+        const long double lastEvent = std::min(end, simulationDuration);
+        if (firstEvent > lastEvent + timeTolerance)
+            return 0.0L;
+        return std::floor((lastEvent - firstEvent + timeTolerance) / interval) + 1.0L;
+    };
+
     long double scheduledEventCount = 0.0L;
     if (Taux > 0.0)
     {
-        for (double interval : EarnIntervalsSeconds)
-            scheduledEventCount += std::floor((simulationDuration + timeTolerance) / interval);
+        for (const InvestIncomeSchedule& schedule : IncomeSchedules)
+        {
+            const auto window = GetScheduleWindow(
+                schedule.startDelaySeconds, schedule.endDelaySeconds,
+                schedule.startAtSimulationStart, schedule.endAtSimulationEnd);
+            scheduledEventCount += CountScheduleEvents(
+                schedule.intervalSeconds, window.first, window.second, false);
+        }
     }
-    for (const auto& addition : AdditionIntervalsSeconds)
+    for (const InvestAdditionSchedule& schedule : AdditionSchedules)
     {
-        if (addition.second > 0.0)
-            scheduledEventCount += std::floor((simulationDuration + timeTolerance) / addition.first);
+        if (schedule.amount > 0.0)
+        {
+            const auto window = GetScheduleWindow(
+                schedule.startDelaySeconds, schedule.endDelaySeconds,
+                schedule.startAtSimulationStart, schedule.endAtSimulationEnd);
+            scheduledEventCount += CountScheduleEvents(
+                schedule.intervalSeconds, window.first, window.second, true);
+        }
     }
     if (scheduledEventCount > MaxScheduledEvents)
         throw std::length_error("La simulation contient trop d'événements à calculer.");
@@ -79,26 +128,51 @@ void Invest::Invesstissement(double simulationDurationSeconds)
     SimulationResult.annualRatePercent = Taux;
     SimulationResult.durationSeconds = simulationDurationSeconds;
     SimulationResult.flatTax = FlatTaxe;
-    SimulationResult.incomeIntervalsSeconds = EarnIntervalsSeconds;
-    SimulationResult.additionIntervalsSeconds = AdditionIntervalsSeconds;
+    SimulationResult.incomeSchedules = IncomeSchedules;
+    SimulationResult.additionSchedules = AdditionSchedules;
 
     std::vector<long double> nextEarnTimes;
+    std::vector<long double> earnEndTimes;
     if (Taux > 0.0)
     {
-        nextEarnTimes.reserve(EarnIntervalsSeconds.size());
-        for (double interval : EarnIntervalsSeconds)
-            nextEarnTimes.push_back(interval);
+        nextEarnTimes.reserve(IncomeSchedules.size());
+        earnEndTimes.reserve(IncomeSchedules.size());
+        for (const InvestIncomeSchedule& schedule : IncomeSchedules)
+        {
+            const auto window = GetScheduleWindow(
+                schedule.startDelaySeconds, schedule.endDelaySeconds,
+                schedule.startAtSimulationStart, schedule.endAtSimulationEnd);
+            const long double interval = schedule.intervalSeconds;
+            const long double firstEvent = window.first >= simulationDuration
+                || interval > simulationDuration - window.first + timeTolerance
+                ? infinity
+                : window.first + interval;
+            nextEarnTimes.push_back(
+                firstEvent <= window.second + timeTolerance ? firstEvent : infinity);
+            earnEndTimes.push_back(window.second);
+        }
     }
 
     std::vector<long double> nextAdditionTimes;
+    std::vector<long double> additionEndTimes;
     std::vector<std::size_t> scheduledAdditionIndices;
-    nextAdditionTimes.reserve(AdditionIntervalsSeconds.size());
-    scheduledAdditionIndices.reserve(AdditionIntervalsSeconds.size());
-    for (std::size_t i = 0; i < AdditionIntervalsSeconds.size(); ++i)
+    nextAdditionTimes.reserve(AdditionSchedules.size());
+    additionEndTimes.reserve(AdditionSchedules.size());
+    scheduledAdditionIndices.reserve(AdditionSchedules.size());
+    for (std::size_t i = 0; i < AdditionSchedules.size(); ++i)
     {
-        if (AdditionIntervalsSeconds[i].second > 0.0)
+        if (AdditionSchedules[i].amount > 0.0)
         {
-            nextAdditionTimes.push_back(AdditionIntervalsSeconds[i].first);
+            const InvestAdditionSchedule& schedule = AdditionSchedules[i];
+            const auto window = GetScheduleWindow(
+                schedule.startDelaySeconds, schedule.endDelaySeconds,
+                schedule.startAtSimulationStart, schedule.endAtSimulationEnd);
+            const long double firstEvent = window.first > simulationDuration + timeTolerance
+                ? infinity
+                : window.first;
+            nextAdditionTimes.push_back(
+                firstEvent <= window.second + timeTolerance ? firstEvent : infinity);
+            additionEndTimes.push_back(window.second);
             scheduledAdditionIndices.push_back(i);
         }
     }
@@ -108,7 +182,6 @@ void Invest::Invesstissement(double simulationDurationSeconds)
     long double personalInvest = allCapital;
     long double capitalWithoutAdditionalContributions = Montant;
     long double gainsWithoutAdditionalContributions = 0.0L;
-    const long double infinity = std::numeric_limits<long double>::infinity();
     long double bestIncome = 0.0L;
     long double bestIncomeWithoutAdditionalContributions = 0.0L;
     long double lastIncome = 0.0L;
@@ -134,6 +207,22 @@ void Invest::Invesstissement(double simulationDurationSeconds)
         if (!std::isfinite(value) || std::abs(value) > maxDouble)
             throw std::overflow_error("Une valeur dépasse la plage représentable par les graphiques.");
         return static_cast<double>(value);
+    };
+
+    auto AdvanceScheduledTime = [&](long double& nextTime, double intervalSeconds,
+                                    long double endTime)
+    {
+        const long double interval = intervalSeconds;
+        if (!std::isfinite(nextTime) || nextTime > endTime + timeTolerance
+            || interval > endTime - nextTime + timeTolerance)
+        {
+            nextTime = infinity;
+            return;
+        }
+        nextTime += interval;
+        if (nextTime > endTime + timeTolerance
+            || nextTime > simulationDuration + timeTolerance)
+            nextTime = infinity;
     };
 
     auto AppendDataPoint = [&](long double time, long double income, long double contribution,
@@ -178,7 +267,7 @@ void Invest::Invesstissement(double simulationDurationSeconds)
             if (std::abs(nextEarnTimes[i] - eventTime) > eventTolerance)
                 continue;
 
-            const long double interval = EarnIntervalsSeconds[i];
+            const long double interval = IncomeSchedules[i].intervalSeconds;
             long double income = allCapital * annualRate * (interval / SecondsPerYear);
             long double incomeWithoutAdditionalContributions =
                 capitalWithoutAdditionalContributions * annualRate * (interval / SecondsPerYear);
@@ -212,7 +301,8 @@ void Invest::Invesstissement(double simulationDurationSeconds)
             incomeAtEvent += income;
             incomeWithoutAdditionalContributionsAtEvent += incomeWithoutAdditionalContributions;
             ++processedEvents;
-            nextEarnTimes[i] += interval;
+            AdvanceScheduledTime(nextEarnTimes[i], IncomeSchedules[i].intervalSeconds,
+                                 earnEndTimes[i]);
 
             if (!std::isfinite(allCapital) || !std::isfinite(gains)
                 || !std::isfinite(capitalWithoutAdditionalContributions)
@@ -226,14 +316,16 @@ void Invest::Invesstissement(double simulationDurationSeconds)
                 continue;
 
             const std::size_t additionIndex = scheduledAdditionIndices[i];
-            const long double amount = AdditionIntervalsSeconds[additionIndex].second;
+            const InvestAdditionSchedule& schedule = AdditionSchedules[additionIndex];
+            const long double amount = schedule.amount;
             allCapital += amount;
             personalInvest += amount;
             maximumContribution = std::max(maximumContribution, amount);
             ++contributionPaymentCount;
             contributionAtEvent += amount;
             ++processedEvents;
-            nextAdditionTimes[i] += AdditionIntervalsSeconds[additionIndex].first;
+            AdvanceScheduledTime(nextAdditionTimes[i], schedule.intervalSeconds,
+                                 additionEndTimes[i]);
 
             if (!std::isfinite(allCapital) || !std::isfinite(personalInvest))
                 throw std::overflow_error("Le capital calculé dépasse la précision numérique disponible.");
@@ -306,14 +398,32 @@ void Invest::Invesstissement(double simulationDurationSeconds)
     InfoFlux += "\nInvestissement créé avec les paramètres : \n "
         + FormatMoney(Montant) + " euros, \n "
         + FormatNumberToTextString(Taux, 4) + "%% d'intérêts annuels perçus tous les : \n ";
-    for (double intervalSeconds : EarnIntervalsSeconds)
+    for (const InvestIncomeSchedule& schedule : IncomeSchedules)
     {
-        InfoFlux += " " + FormatDuration(TimeUnit::Seconde, intervalSeconds) + ", \n ";
+        InfoFlux += " " + FormatDuration(TimeUnit::Seconde, schedule.intervalSeconds)
+            + " (début après "
+            + FormatDuration(TimeUnit::Seconde, schedule.startAtSimulationStart
+                ? 0.0 : schedule.startDelaySeconds)
+            + ", fin "
+            + (schedule.endAtSimulationEnd
+                ? "avec la simulation"
+                : "après " + FormatDuration(TimeUnit::Seconde, schedule.endDelaySeconds)
+                    + " depuis le début des gains")
+            + "), \n ";
     }
-    for (const auto& addition : AdditionIntervalsSeconds)
+    for (const InvestAdditionSchedule& schedule : AdditionSchedules)
     {
-        InfoFlux += FormatMoney(addition.second) + " euros investis en plus chaque "
-            + FormatDuration(TimeUnit::Seconde, addition.first) + ", \n ";
+        InfoFlux += FormatMoney(schedule.amount) + " euros investis en plus chaque "
+            + FormatDuration(TimeUnit::Seconde, schedule.intervalSeconds)
+            + " (début après "
+            + FormatDuration(TimeUnit::Seconde, schedule.startAtSimulationStart
+                ? 0.0 : schedule.startDelaySeconds)
+            + ", fin "
+            + (schedule.endAtSimulationEnd
+                ? "avec la simulation"
+                : "après " + FormatDuration(TimeUnit::Seconde, schedule.endDelaySeconds)
+                    + " depuis le début des ajouts")
+            + "), \n ";
     }
     InfoFlux += std::string(FlatTaxe ? "avec flat taxe" : "sans flat taxe") + " !"
         + "\nAu bout de " + FormatDuration(TimeUnit::Seconde, simulationDurationSeconds) + ", \n "
@@ -351,8 +461,8 @@ void Invest::DoAllInvest() {
                 const double moreEachMonth = more * 100;
                 for (double e = 1; e < 60; e+=1) // 1 → 60 (5ans)
                 {
-                    //Invest investF{montant, taux, true, moreEachMonth, e};
-                    //Invest invest{montant, taux, false, moreEachMonth, e};
+                    //Invest investF{montant, taux, true, {{e, moreEachMonth}}, {{e}}};
+                    //Invest invest{montant, taux, false, {{e, moreEachMonth}}, {{e}}};
                     //buffer += investF.Info();
                     //buffer += invest.Info();
                 }

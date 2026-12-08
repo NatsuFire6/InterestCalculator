@@ -141,12 +141,12 @@ namespace DurationInput
         DrawUnit("Secondes", parts.seconds, 1.0, 60.0, "seconde(s)", false);
 
         totalSeconds = std::clamp(Join(parts, maximumSeconds), minimumSeconds, maximumSeconds);
-        ImGui::PopID();
 
         const std::string formatted = FormatDuration(TimeUnit::Seconde, totalSeconds);
         ImGui::Text("Temps converti : %.2f secondes (%s)",
                     totalSeconds, formatted.c_str());
         ImGui::DragDouble("Modifier directement (secondes)", &totalSeconds,
                           1.0f, minimumSeconds, maximumSeconds, "%.2f s");
+        ImGui::PopID();
     }
 }

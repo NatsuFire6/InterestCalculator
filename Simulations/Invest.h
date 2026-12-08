@@ -9,6 +9,29 @@
 #include <utility>
 #include <vector>
 
+struct InvestIncomeSchedule
+{
+    double intervalSeconds = 0.0;
+    double startDelaySeconds = 0.0;
+    double endDelaySeconds = 0.0;
+    bool startAtSimulationStart = true;
+    bool endAtSimulationEnd = true;
+
+    bool operator==(const InvestIncomeSchedule&) const = default;
+};
+
+struct InvestAdditionSchedule
+{
+    double intervalSeconds = 0.0;
+    double amount = 0.0;
+    double startDelaySeconds = 0.0;
+    double endDelaySeconds = 0.0;
+    bool startAtSimulationStart = true;
+    bool endAtSimulationEnd = true;
+
+    bool operator==(const InvestAdditionSchedule&) const = default;
+};
+
 struct InvestDataPoint
 {
     double elapsedYears = 0.0;
@@ -30,8 +53,11 @@ struct InvestSimulationResult
     double annualRatePercent = 0.0;
     double durationSeconds = 0.0;
     bool flatTax = false;
-    std::vector<double> incomeIntervalsSeconds;
-    std::vector<std::pair<double, double>> additionIntervalsSeconds;
+    bool isAdditionComparison = false;
+    int additionComparisonScenario = -1;
+    int comparedAdditionIndex = -1;
+    std::vector<InvestIncomeSchedule> incomeSchedules;
+    std::vector<InvestAdditionSchedule> additionSchedules;
     double finalCapital = 0.0;
     double finalCapitalWithoutAdditionalContributions = 0.0;
     double totalContributions = 0.0;
@@ -62,8 +88,10 @@ class Invest {
     public:
         Invest() = delete;
         Invest(double montant, double taux, bool flatTaxe = true,
-               std::vector<std::pair<double, double>> eachIntervalOfMoreSeconds = {{2592000, 0}},
-               std::vector<double> eachIntervalOfEarnSeconds = {2592000},
+               std::vector<InvestAdditionSchedule> additionSchedules =
+                   {{2592000, 0.0, 0.0, 0.0, true, true}},
+               std::vector<InvestIncomeSchedule> incomeSchedules =
+                   {{2592000, 0.0, 0.0, true, true}},
                double simulationDurationSeconds = 31536000);
 
         std::string Info();
@@ -74,8 +102,8 @@ class Invest {
         double Montant;
         double Taux;
         bool FlatTaxe;
-        std::vector<std::pair<double, double>> AdditionIntervalsSeconds;
-        std::vector<double> EarnIntervalsSeconds;
+        std::vector<InvestAdditionSchedule> AdditionSchedules;
+        std::vector<InvestIncomeSchedule> IncomeSchedules;
         double SimulationDurationSeconds;
         std::string InfoFlux;
         InvestSimulationResult SimulationResult;
